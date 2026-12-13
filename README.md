@@ -19,11 +19,7 @@ A minimalist, pure-Rust floating desktop world-clock widget.
 ---
 
 ## Running on macOS
-1. Install Rust (one-time) if you don't have it:
-   ```bash
-   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-   ```
-2. Open **Terminal** inside the `Clocks` folder and run:
+1. Download **`Clocks-macOS`** from **Releases → Latest Build** (no Rust needed), or build from source:
    ```bash
    cargo run --release
    ```
