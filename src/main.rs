@@ -15,7 +15,7 @@ use std::time::Duration;
 use tray_icon::menu::{Menu, MenuEvent, MenuItem};
 use tray_icon::{Icon, TrayIconBuilder, TrayIconEvent};
 
-fn create_tray_icon_image() -> Icon {
+fn create_icon_rgba() -> (Vec<u8>, u32, u32) {
     let size = 32usize;
     let mut rgba = vec![0u8; size * size * 4];
     let center = (size as f32) / 2.0;
@@ -65,7 +65,21 @@ fn create_tray_icon_image() -> Icon {
         rgba[idx + 3] = 255;
     }
 
-    Icon::from_rgba(rgba, size as u32, size as u32).expect("valid tray icon rgba")
+    (rgba, size as u32, size as u32)
+}
+
+fn create_tray_icon_image() -> Icon {
+    let (rgba, w, h) = create_icon_rgba();
+    Icon::from_rgba(rgba, w, h).expect("valid tray icon rgba")
+}
+
+fn create_window_icon() -> Arc<egui::IconData> {
+    let (rgba, width, height) = create_icon_rgba();
+    Arc::new(egui::IconData {
+        rgba,
+        width,
+        height,
+    })
 }
 
 #[cfg(target_os = "windows")]
@@ -77,30 +91,63 @@ mod win_focus {
         fn ShowWindow(h_wnd: isize, n_cmd_show: i32) -> i32;
         fn SetForegroundWindow(h_wnd: isize) -> i32;
         fn IsWindowVisible(h_wnd: isize) -> i32;
+        fn EnumWindows(
+            lp_enum_func: extern "system" fn(isize, isize) -> i32,
+            l_param: isize,
+        ) -> i32;
+        fn GetWindowThreadProcessId(h_wnd: isize, lpdw_process_id: *mut u32) -> u32;
+        fn GetCurrentProcessId() -> u32;
+        fn GetWindowTextLengthA(h_wnd: isize) -> i32;
     }
 
     const SW_HIDE: i32 = 0;
     const SW_RESTORE: i32 = 9;
 
+    struct EnumData {
+        pid: u32,
+        hwnds: Vec<isize>,
+    }
+
+    extern "system" fn enum_proc(hwnd: isize, lparam: isize) -> i32 {
+        unsafe {
+            let data = &mut *(lparam as *mut EnumData);
+            let mut win_pid = 0u32;
+            GetWindowThreadProcessId(hwnd, &mut win_pid);
+            if win_pid == data.pid && GetWindowTextLengthA(hwnd) > 0 {
+                data.hwnds.push(hwnd);
+            }
+        }
+        1
+    }
+
     pub fn toggle_clocks_window() -> Option<bool> {
         let title = CString::new("Clocks").ok()?;
-        let hwnd = unsafe { FindWindowA(std::ptr::null(), title.as_ptr() as *const u8) };
-        if hwnd == 0 {
+        let root_hwnd = unsafe { FindWindowA(std::ptr::null(), title.as_ptr() as *const u8) };
+        if root_hwnd == 0 {
             return None;
         }
-        let visible = unsafe { IsWindowVisible(hwnd) } != 0;
-        if visible {
-            unsafe {
-                ShowWindow(hwnd, SW_HIDE);
-            }
-            Some(false)
-        } else {
-            unsafe {
-                ShowWindow(hwnd, SW_RESTORE);
-                SetForegroundWindow(hwnd);
-            }
-            Some(true)
+
+        let mut data = EnumData {
+            pid: unsafe { GetCurrentProcessId() },
+            hwnds: Vec::new(),
+        };
+        unsafe {
+            EnumWindows(enum_proc, (&mut data as *mut EnumData) as isize);
         }
+
+        let visible = unsafe { IsWindowVisible(root_hwnd) } != 0;
+        let cmd = if visible { SW_HIDE } else { SW_RESTORE };
+        for hwnd in data.hwnds {
+            unsafe {
+                ShowWindow(hwnd, cmd);
+            }
+        }
+        if !visible {
+            unsafe {
+                SetForegroundWindow(root_hwnd);
+            }
+        }
+        Some(!visible)
     }
 }
 
@@ -163,6 +210,7 @@ fn main() -> eframe::Result<()> {
 
     let mut viewport = ViewportBuilder::default()
         .with_title("Clocks")
+        .with_icon(create_window_icon())
         .with_decorations(false)
         .with_transparent(true)
         .with_inner_size([164.0, 108.0])
