@@ -161,14 +161,20 @@ fn main() -> eframe::Result<()> {
         WindowLevel::Normal
     };
 
+    let mut viewport = ViewportBuilder::default()
+        .with_title("Clocks")
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_inner_size([164.0, 108.0])
+        .with_min_inner_size([164.0, 108.0])
+        .with_window_level(window_level);
+
+    if let Some(pos) = initial_state.active_clocks.first().and_then(|c| c.pos) {
+        viewport = viewport.with_position(pos);
+    }
+
     let options = eframe::NativeOptions {
-        viewport: ViewportBuilder::default()
-            .with_title("Clocks")
-            .with_decorations(false)
-            .with_transparent(true)
-            .with_inner_size([540.0, 140.0])
-            .with_min_inner_size([190.0, 120.0])
-            .with_window_level(window_level),
+        viewport,
         multisampling: 0,
         ..Default::default()
     };

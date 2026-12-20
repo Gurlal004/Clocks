@@ -6,6 +6,7 @@ use egui::{
     Color32, RichText, Rounding, ScrollArea, Vec2, ViewportBuilder, ViewportCommand, ViewportId,
     WindowLevel,
 };
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,12 +15,15 @@ pub struct ClocksApp {
     pub state: AppState,
     pub search_query: String,
     pub show_search: bool,
+    pub focus_search: bool,
     pub show_settings: bool,
     pub is_visible: Arc<AtomicBool>,
     pub should_quit: Arc<AtomicBool>,
     last_visible: bool,
     last_always_on_top: bool,
     initialized_root: bool,
+    initialized_vps: HashSet<ViewportId>,
+    pos_dirty: bool,
 }
 
 impl ClocksApp {
@@ -34,12 +38,15 @@ impl ClocksApp {
             state,
             search_query: String::new(),
             show_search: false,
+            focus_search: false,
             show_settings: false,
             is_visible,
             should_quit,
             last_visible: true,
             last_always_on_top: always_on_top,
             initialized_root: false,
+            initialized_vps: HashSet::new(),
+            pos_dirty: false,
         }
     }
 
@@ -92,6 +99,7 @@ impl eframe::App for ClocksApp {
                 let new_pos = [outer.min.x, outer.min.y];
                 if self.state.active_clocks[0].pos != Some(new_pos) {
                     self.state.active_clocks[0].pos = Some(new_pos);
+                    self.pos_dirty = true;
                 }
             }
 
@@ -118,6 +126,7 @@ impl eframe::App for ClocksApp {
                             self.show_search = !self.show_search;
                             if self.show_search {
                                 self.show_settings = false;
+                                self.focus_search = true;
                             }
                         }
                         ClockAction::OpenSettings => {
@@ -140,14 +149,18 @@ impl eframe::App for ClocksApp {
                 .pos
                 .unwrap_or_else(|| [120.0 + (idx as f32) * 184.0, 120.0]);
 
-            let builder = ViewportBuilder::default()
+            let mut builder = ViewportBuilder::default()
                 .with_title(&clock.city)
                 .with_decorations(false)
                 .with_transparent(true)
+                .with_taskbar(false)
                 .with_inner_size([164.0, 108.0])
-                .with_position(default_pos)
                 .with_window_level(level)
                 .with_visible(visible);
+
+            if self.initialized_vps.insert(vp_id) {
+                builder = builder.with_position(default_pos);
+            }
 
             ctx.show_viewport_immediate(vp_id, builder, |vp_ctx, _class| {
                 if vis_changed {
@@ -162,6 +175,7 @@ impl eframe::App for ClocksApp {
                     let new_pos = [outer.min.x, outer.min.y];
                     if self.state.active_clocks[idx].pos != Some(new_pos) {
                         self.state.active_clocks[idx].pos = Some(new_pos);
+                        self.pos_dirty = true;
                     }
                 }
 
@@ -189,6 +203,7 @@ impl eframe::App for ClocksApp {
                                 self.show_search = !self.show_search;
                                 if self.show_search {
                                     self.show_settings = false;
+                                    self.focus_search = true;
                                 }
                             }
                             ClockAction::OpenSettings => {
@@ -207,6 +222,12 @@ impl eframe::App for ClocksApp {
             self.state.remove_clock(idx);
         }
 
+        // Persist updated clock positions once dragging finishes
+        if self.pos_dirty && !ctx.input(|i| i.pointer.any_down()) {
+            self.state.save();
+            self.pos_dirty = false;
+        }
+
         // Floating '+' Search & Recents window
         if self.show_search && visible {
             let search_vp = ViewportId::from_hash_of("clocks_search_popup");
@@ -214,10 +235,14 @@ impl eframe::App for ClocksApp {
                 .with_title("Add Clock")
                 .with_decorations(false)
                 .with_transparent(true)
+                .with_taskbar(false)
                 .with_inner_size([380.0, 260.0])
                 .with_window_level(WindowLevel::AlwaysOnTop);
 
             ctx.show_viewport_immediate(search_vp, builder, |vp_ctx, _class| {
+                if self.focus_search {
+                    vp_ctx.send_viewport_cmd(ViewportCommand::Focus);
+                }
                 egui::CentralPanel::default()
                     .frame(
                         egui::Frame::none()
@@ -241,8 +266,9 @@ impl eframe::App for ClocksApp {
                             egui::TextEdit::singleline(&mut self.search_query)
                                 .hint_text("Type city or country (Melbourne, Dubai, New Delhi)..."),
                         );
-                        if self.search_query.is_empty() {
+                        if self.focus_search {
                             search_resp.request_focus();
+                            self.focus_search = false;
                         }
 
                         if search_resp.lost_focus()
@@ -331,6 +357,7 @@ impl eframe::App for ClocksApp {
                 .with_title("Clocks Settings")
                 .with_decorations(false)
                 .with_transparent(true)
+                .with_taskbar(false)
                 .with_inner_size([340.0, 175.0])
                 .with_window_level(WindowLevel::AlwaysOnTop);
 
